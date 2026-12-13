@@ -7,7 +7,7 @@ const ALLOWED_ORIGINS = new Set([
 // Set with `npx wrangler secret put DEV_ORIGIN`; delete the secret when done.
 const originAllowed = (origin, env) =>
   ALLOWED_ORIGINS.has(origin) || (!!env.DEV_ORIGIN && origin === env.DEV_ORIGIN);
-const ORS = 'https://api.openrouteservice.org/v2/directions/cycling-regular/geojson';
+const ORS = 'https://api.heigit.org/openrouteservice/v2/directions/cycling-regular/geojson';
 const BBOXES = {
   calgary: { minLng: -114.5,  maxLng: -113.7,  minLat: 50.8,  maxLat: 51.3  },
   sf:      { minLng: -122.55, maxLng: -122.35, minLat: 37.70, maxLat: 37.84 },  // (checked GMaps.)
@@ -16,7 +16,7 @@ const inBox = (p, b) => p[0] >= b.minLng && p[0] <= b.maxLng && p[1] >= b.minLat
 const inAnyBox = p => Object.values(BBOXES).some(b => inBox(p, b));
 
 // ORS free plan, autocomplete: 1000 requests/day, 100/minute.
-const GEOCODE_URL = 'https://api.openrouteservice.org/geocode/autocomplete';
+const GEOCODE_URL = 'https://api.heigit.org/pelias/v1/autocomplete';
 const GEOCODE_LAYERS = 'address,venue,street,neighbourhood';   // places a route can start or end at
 const GEOCODE_TIMEOUT_MS = 5000;
 const GEOCODE_TTL_S = 3600;
