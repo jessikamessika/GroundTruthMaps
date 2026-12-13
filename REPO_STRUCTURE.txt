@@ -1,0 +1,133 @@
+REPO STRUCTURE TEMPLATE (from GroundTruthMaps)
+================================================
+Purpose: a live city-data web map. Two top-level code folders:
+  api/  = data pipeline + backend services (Python scrapers, Cloudflare Workers, Apps Script)
+  app/  = static web front end (React + Vite + Tailwind + MapLibre), deployed to GitHub Pages
+Data flows one way: api/ writes GeoJSON into app/public/data/ -> the app serves it as static files.
+(Thesis page/folder intentionally omitted.)
+
+TREE
+----
+<repo-root>/
+  .github/
+    workflows/
+      deploy-pages.yaml          Build app/ with Vite, publish app/dist to GitHub Pages.
+                                 Triggers: push to main touching app/** or package.json,
+                                 AND whenever a refresh workflow finishes (pushes made with
+                                 GITHUB_TOKEN don't trigger on:push, so chain it explicitly).
+      refresh-closures.yaml      Cron every 3 h (offset, e.g. "15 */3 * * *") + manual dispatch.
+                                 Runs api/scraping/refresh_closures.py, commits updated GeoJSON.
+                                 Uses a concurrency group (cancel-in-progress: false), Python 3.11.
+      refresh-closures-sf.yaml   Same pattern for a second city (SF).
+  .vscode/settings.json
+  .gitignore
+  LICENSE
+  README.md                      Layout, how to run the app, how to refresh data.
+  package.json                   AT THE ROOT; scripts point Vite at app/:
+                                   dev:     vite app
+                                   build:   vite build app
+                                   preview: vite preview app
+                                 deps: react, react-dom, maplibre-gl, @turf/turf
+                                 devDeps: vite, @vitejs/plugin-react, tailwindcss, @tailwindcss/vite
+                                 "type": "module"
+  package-lock.json
+
+  api/                           DATA PIPELINE + BACKEND (nothing here is bundled into the app)
+    doctor.py                    Preflight diagnostics for pipeline + outputs
+                                 (--json for CI; checks registered with a @check decorator;
+                                 errors/warnings are exception subclasses carrying a `hint`).
+    scraping/                    Python pipeline: fetch sources -> normalize -> write GeoJSON
+      schema.py                  Shared schema / normalized feature definition
+      schema_OSM_City.json       Schema data file
+      cities.py                  Per-city config (bbox, source URLs, output paths)
+      refresh_closures.py        3-hourly entry point (closures only). FAIL-CLOSED: on fetch failure,
+                                 exit 1 and leave the existing published file untouched.
+      refresh_closures_sf.py     Same for city #2
+      merge.py                   Slow job: re-reads OSM network and merges (not run every 3 h)
+      build_layers.py            Builds extra map layers
+      build_address_index.py     Builds address search index
+      sources/                   One module per upstream data source
+        __init__.py
+        calgary_closures_source.py
+        osm_source.py
+        sfmta_closures_source.py
+      inputs/                    Static input data
+        calgary_cycling_permissive.geojson
+      tests/
+        fixtures/sfmta_sample.csv
+        test_sfmta_source.py
+    workers/                     Cloudflare Workers (each its own folder with wrangler config)
+      package.json               Shared; devDependency: wrangler
+      package-lock.json
+      ors-proxy/                 Proxy for a routing API (hides the API key; CORS allowlist; rate limiter)
+        src/index.js
+        wrangler.toml
+      construction-proxy/        Proxy/cleaner for a city construction-detours feed
+        index.js
+        wrangler.toml
+      closures-pipeline/         Scheduled Worker (cron every 3 h) that builds a clean closures feed
+        src/index.js             (uses a KV namespace binding)
+        wrangler.jsonc
+        package.json / package-lock.json
+        AGENTS.md                Instructions for AI coding agents working on this Worker
+        .editorconfig / .prettierrc / .gitignore / .vscode/settings.json
+    apps-script/
+      signup.gs                  Google Apps Script web endpoint: email sign-ups + delete requests
+    patches/                     Old patches kept for reference only (optional)
+
+  app/                           FRONT END: React + Vite + Tailwind CSS + MapLibre GL
+    vite.config.js               Multi-page build, base './' (relative URLs work on localhost and
+                                 on GitHub Pages subpath). Inputs: index.html (redirect),
+                                 web/index.html (map), web/privacy.html.
+                                 Dev server port 8000, strictPort, host: true (phone on same Wi-Fi).
+                                 optimizeDeps.exclude: ['maplibre-gl'].
+                                 Worker CORS allowlists must include localhost:8000 + the live site.
+    index.html                   Redirects / -> web/
+    web/
+      index.html                 The map page          -> /web/
+      privacy.html               Privacy notice        -> /web/privacy.html
+    public/                      Copied as-is (fixed filenames; do not hash)
+      data/
+        closures.geojson         WRITTEN BY api/scraping (committed by CI)
+        network.geojson
+        sf/closures.geojson
+      web/
+        icon-192.png, icon-512.png
+        manifest.webmanifest, manifest-sf.webmanifest     PWA manifests (one per city)
+        vendor/posthog-js-*.js                            Vendored analytics SDK
+    src/
+      core/                      Framework-free shared logic
+        config.js                Cities, URLs, constants
+        routing.js               Routing via the ors-proxy Worker
+        construction.js          Loads the construction feed
+        addressSearch.js, placeSearch.js
+        analytics.js             PostHog wrapper
+        reports.js, signup.js, bowNote.js
+      map/                       Map page
+        main.jsx                 Entry
+        App.jsx                  Top-level component
+        MapController.jsx        MapLibre setup, layers, interaction
+        Popups.jsx
+        useSignup.js             Hook
+        map.css
+      components/                UI pieces
+        LegendPanel.jsx, RouteSearch.jsx, SignupSheet.jsx, UpdatedPill.jsx, WelcomeDialog.jsx
+      privacy/                   Privacy page (own entry)
+        main.jsx, PrivacyPage.jsx, privacy.css
+
+KEY DESIGN RULES TO COPY
+------------------------
+1. api/ and app/ share nothing at build time; the only contract is the GeoJSON in app/public/data/.
+2. package.json lives at the repo root, scripts target app/ (npm run dev/build/preview from root).
+3. Pipeline is fail-closed: a failed fetch never overwrites the published data.
+4. Scheduled GitHub Actions (every ~3 h, off-the-hour cron) refresh data and commit it; a deploy
+   workflow rebuilds the site after each refresh.
+5. One source module per upstream dataset under api/scraping/sources/; per-city config in cities.py.
+6. Secrets (API keys) live only in Cloudflare Workers, never in app/; Workers allowlist origins.
+7. Everything uses relative URLs (base './') so it works at localhost and under a GitHub Pages subpath.
+8. Multi-city: one data file + one PWA manifest per city, selected with ?city=<name>.
+
+INTENTIONALLY OMITTED
+---------------------
+node_modules/, .git/, .DS_Store, thesis page/folder, claude_food_gtm/ (private tutoring notes),
+GTM.code-workspace (local VS Code workspace with personal paths), "Claude outputs" scratch folder.

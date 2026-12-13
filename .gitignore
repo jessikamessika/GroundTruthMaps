@@ -236,3 +236,13 @@ app/public/data/.addr-*/
 
 # Vite cache
 app/.vite/
+
+# macOS Finder files (matches them in every folder)
+.DS_Store
+
+# Claude working files: local only, not part of the app
+claude_food_gtm/
+**/Claude outputs/
+
+# Local Claude Code settings (can hold machine-specific permissions)
+.claude/settings.local.json
